@@ -1,0 +1,200 @@
+"use strict";
+// The player: movement, attacks, health and respawning. Values are per frame at 60 frames per second.
+
+const PHYS = {
+  gravity: 0.45,
+  maxFall: 8,
+  runSpeed: 2.4,
+  groundAccel: 0.5,
+  airAccel: 0.35,
+  friction: 0.45,
+  jumpSpeed: 7.2,  // about 3.5 tiles high
+  jumpCut: 0.45,   // letting go of jump early makes a shorter jump
+  coyote: 6,       // frames you can still jump after walking off a ledge
+  buffer: 7,       // frames a jump press is remembered before landing
+  pogoSpeed: 6.4,  // bounce from a down attack
+  recoil: 2,       // push back from hitting something sideways
+};
+
+const ATTACK = { duration: 14, activeFrom: 1, activeTo: 9, cooldown: 6 };
+const RESPAWN_FRAMES = 36;
+
+class Player {
+  constructor(x, y) {
+    this.w = 10;
+    this.h = 22;
+    this.maxHp = 5;
+    this.hp = this.maxHp;
+    this.start = { x, y };
+    this.place(x, y);
+  }
+
+  place(x, y) {
+    Object.assign(this, {
+      x, y, vx: 0, vy: 0, facing: 1,
+      grounded: false, onOneWay: false,
+      coyote: 0, buffer: 0, jumpHeld: false, drop: 0,
+      attack: null, attackCool: 0, recoil: 0,
+      invuln: 0, respawn: 0, struck: false,
+    });
+    this.safe = { x, y };
+  }
+
+  update(world, targets) {
+    this.struck = false;
+    if (this.invuln > 0) this.invuln--;
+
+    if (this.respawn > 0) {
+      this.respawn--;
+      if (this.respawn === RESPAWN_FRAMES / 2) {
+        const { x, y } = this.safe;
+        Object.assign(this, { x, y, vx: 0, vy: 0, attack: null, invuln: 60 });
+      }
+      return;
+    }
+
+    this.move(world);
+    this.updateAttack(world, targets);
+    this.checkHazards(world);
+  }
+
+  move(world) {
+    const dir = (Input.down("right") ? 1 : 0) - (Input.down("left") ? 1 : 0);
+    if (dir && !this.attack) this.facing = dir;
+
+    if (this.recoil > 0) this.recoil--;
+    else {
+      const accel = dir ? (this.grounded ? PHYS.groundAccel : PHYS.airAccel)
+                        : (this.grounded ? PHYS.friction : PHYS.airAccel);
+      this.vx = approach(this.vx, dir * PHYS.runSpeed, accel);
+    }
+
+    if (Input.pressed("jump")) this.buffer = PHYS.buffer;
+    else if (this.buffer > 0) this.buffer--;
+    if (this.coyote > 0) this.coyote--;
+    if (this.drop > 0) this.drop--;
+
+    if (this.buffer > 0 && this.coyote > 0) {
+      if (Input.down("down") && this.onOneWay) this.drop = 12;
+      else { this.vy = -PHYS.jumpSpeed; this.jumpHeld = true; }
+      this.buffer = 0;
+      this.coyote = 0;
+    }
+    if (this.jumpHeld && !Input.down("jump")) {
+      if (this.vy < 0) this.vy *= PHYS.jumpCut;
+      this.jumpHeld = false;
+    }
+    if (this.vy >= 0) this.jumpHeld = false;
+
+    this.vy = Math.min(this.vy + PHYS.gravity, PHYS.maxFall);
+
+    if (world.moveX(this, this.vx)) this.vx = 0;
+    const falling = this.vy > 0;
+    const hit = world.moveY(this, this.vy, this.drop > 0);
+    if (hit) this.vy = 0;
+    this.grounded = hit && falling;
+
+    if (this.grounded) {
+      const feet = world.feet(this);
+      this.coyote = PHYS.coyote;
+      this.onOneWay = !feet.includes(SOLID);
+      // Remember where we last stood on firm ground, to come back after a hazard.
+      if (feet.every(t => t === SOLID) && !world.hitsSpikes(this)) this.safe = { x: this.x, y: this.y };
+    } else {
+      this.onOneWay = false;
+    }
+  }
+
+  updateAttack(world, targets) {
+    if (this.attackCool > 0) this.attackCool--;
+    if (Input.pressed("attack") && !this.attack && this.attackCool === 0) {
+      const dir = Input.down("up") ? "up" : Input.down("down") && !this.grounded ? "down" : "side";
+      this.attack = { dir, t: 0, hit: new Set(), reacted: false };
+    }
+    if (!this.attack) return;
+
+    const a = this.attack;
+    a.t++;
+    if (a.t >= ATTACK.activeFrom && a.t <= ATTACK.activeTo) {
+      const box = this.attackBox();
+      let struck = false;
+      for (const target of targets) {
+        if (!a.hit.has(target) && overlap(box, target)) {
+          a.hit.add(target);
+          target.onHit(this);
+          struck = true;
+        }
+      }
+      const pogo = a.dir === "down" && (struck || world.hitsSpikes(box));
+      if (!a.reacted && (struck || pogo)) {
+        a.reacted = true;
+        this.struck = true;
+        if (a.dir === "down") { this.vy = -PHYS.pogoSpeed; this.jumpHeld = false; }
+        if (a.dir === "side") { this.vx = -this.facing * PHYS.recoil; this.recoil = 6; }
+      }
+    }
+    if (a.t >= ATTACK.duration) {
+      this.attack = null;
+      this.attackCool = ATTACK.cooldown;
+    }
+  }
+
+  attackBox() {
+    const cx = this.x + this.w / 2;
+    switch (this.attack.dir) {
+      case "up": return { x: cx - 13, y: this.y - 24, w: 26, h: 26 };
+      case "down": return { x: cx - 13, y: this.y + this.h - 2, w: 26, h: 26 };
+      default: return { x: this.facing > 0 ? this.x + this.w : this.x - 28, y: this.y + 2, w: 28, h: 18 };
+    }
+  }
+
+  checkHazards(world) {
+    const fell = this.y > world.pxH + 32;
+    // A successful hit this frame (e.g. a pogo off spikes) saves you from them.
+    if (!fell && (this.invuln > 0 || this.struck || !world.hitsSpikes(this))) return;
+    this.hp--;
+    this.respawn = RESPAWN_FRAMES;
+    if (this.hp <= 0) {
+      // Out of health: back to the start of the stage, fully healed.
+      this.hp = this.maxHp;
+      this.safe = { ...this.start };
+    }
+  }
+
+  draw(ctx) {
+    if (this.respawn > RESPAWN_FRAMES / 2) return;
+    if (this.invuln > 0 && Math.floor(this.invuln / 4) % 2) return;
+    const x = Math.round(this.x), y = Math.round(this.y);
+    const back = this.facing > 0 ? x - 5 : x + this.w - 1;
+    // scarf
+    ctx.fillStyle = "#d1495b";
+    ctx.fillRect(back, y + 9, 6, 2);
+    // body and hood
+    ctx.fillStyle = "#3d5a80";
+    ctx.fillRect(x, y + 8, this.w, this.h - 8);
+    ctx.fillStyle = "#24324a";
+    ctx.fillRect(x, y, this.w, 9);
+    ctx.fillRect(x + 1, y + this.h - 3, 3, 3);
+    ctx.fillRect(x + this.w - 4, y + this.h - 3, 3, 3);
+    // eye
+    ctx.fillStyle = "#ffd166";
+    ctx.fillRect(this.facing > 0 ? x + 6 : x + 2, y + 4, 2, 2);
+    if (this.attack) this.drawSlash(ctx);
+  }
+
+  drawSlash(ctx) {
+    const a = this.attack;
+    if (a.t > ATTACK.activeTo + 2) return;
+    const cx = this.x + this.w / 2;
+    const dir = a.dir;
+    const angle = dir === "up" ? -Math.PI / 2 : dir === "down" ? Math.PI / 2 : this.facing > 0 ? 0 : Math.PI;
+    const cy = dir === "up" ? this.y + 6 : dir === "down" ? this.y + this.h - 6 : this.y + this.h / 2;
+    ctx.globalAlpha = 1 - (a.t / (ATTACK.activeTo + 2)) * 0.7;
+    ctx.strokeStyle = "#f1faee";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22, angle - 1.1, angle + 1.1);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}

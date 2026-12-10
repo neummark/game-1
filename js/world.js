@@ -1,0 +1,132 @@
+"use strict";
+// The tile map of a stage, collision helpers and background scenery.
+
+const TILE = 16;
+const VIEW_W = 480;
+const VIEW_H = 270;
+
+const EMPTY = 0, SOLID = 1, ONE_WAY = 2, SPIKES = 3;
+
+function overlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function approach(value, target, step) {
+  return value < target ? Math.min(value + step, target) : Math.max(value - step, target);
+}
+
+function seededRandom(seed) {
+  let s = seed % 2147483647 || 1;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+class World {
+  constructor(stage) {
+    this.stage = stage;
+    this.w = stage.width;
+    this.h = stage.height;
+    this.pxW = this.w * TILE;
+    this.pxH = this.h * TILE;
+    this.tiles = new Uint8Array(this.w * this.h);
+    for (const [x, y, w, h] of stage.solid) this.fill(x, y, w, h, SOLID);
+    for (const [x, y, w] of stage.oneWay) this.fill(x, y, w, 1, ONE_WAY);
+    for (const [x, y, w] of stage.spikes) this.fill(x, y, w, 1, SPIKES);
+    this.scenery = this.makeScenery();
+  }
+
+  fill(x, y, w, h, type) {
+    for (let ty = y; ty < y + h; ty++) {
+      for (let tx = x; tx < x + w; tx++) {
+        if (tx >= 0 && tx < this.w && ty >= 0 && ty < this.h) this.tiles[ty * this.w + tx] = type;
+      }
+    }
+  }
+
+  tile(tx, ty) {
+    if (tx < 0 || tx >= this.w || ty < 0) return SOLID; // side walls and ceiling
+    if (ty >= this.h) return EMPTY;                      // pits
+    return this.tiles[ty * this.w + tx];
+  }
+
+  // Tile ranges a box covers.
+  cols(b) { return [Math.floor(b.x / TILE), Math.floor((b.x + b.w - 0.01) / TILE)]; }
+  rows(b) { return [Math.floor(b.y / TILE), Math.floor((b.y + b.h - 0.01) / TILE)]; }
+
+  // Moves a box sideways and stops it at walls. Returns true if it hit one.
+  moveX(b, dx) {
+    b.x += dx;
+    const [y0, y1] = this.rows(b);
+    if (dx > 0) {
+      const tx = Math.floor((b.x + b.w - 0.01) / TILE);
+      for (let ty = y0; ty <= y1; ty++) {
+        if (this.tile(tx, ty) === SOLID) { b.x = tx * TILE - b.w; return true; }
+      }
+    } else if (dx < 0) {
+      const tx = Math.floor(b.x / TILE);
+      for (let ty = y0; ty <= y1; ty++) {
+        if (this.tile(tx, ty) === SOLID) { b.x = (tx + 1) * TILE; return true; }
+      }
+    }
+    return false;
+  }
+
+  // Moves a box up or down. One-way platforms only stop it from above, and not while dropping through.
+  moveY(b, dy, dropping) {
+    const oldBottom = b.y + b.h;
+    b.y += dy;
+    const [x0, x1] = this.cols(b);
+    if (dy > 0) {
+      const ty = Math.floor((b.y + b.h - 0.01) / TILE);
+      for (let tx = x0; tx <= x1; tx++) {
+        const t = this.tile(tx, ty);
+        if (t === SOLID || (t === ONE_WAY && !dropping && oldBottom <= ty * TILE + 0.01)) {
+          b.y = ty * TILE - b.h;
+          return true;
+        }
+      }
+    } else if (dy < 0) {
+      const ty = Math.floor(b.y / TILE);
+      for (let tx = x0; tx <= x1; tx++) {
+        if (this.tile(tx, ty) === SOLID) { b.y = (ty + 1) * TILE; return true; }
+      }
+    }
+    return false;
+  }
+
+  // Tile types directly under a box's feet.
+  feet(b) {
+    const [x0, x1] = this.cols(b);
+    const ty = Math.floor((b.y + b.h) / TILE);
+    const types = [];
+    for (let tx = x0; tx <= x1; tx++) types.push(this.tile(tx, ty));
+    return types;
+  }
+
+  hitsSpikes(b) {
+    const [x0, x1] = this.cols(b);
+    const [y0, y1] = this.rows(b);
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        // Only the pointy lower part of a spike tile hurts.
+        if (this.tile(tx, ty) === SPIKES &&
+            overlap(b, { x: tx * TILE + 2, y: ty * TILE + 6, w: TILE - 4, h: TILE - 6 })) return true;
+      }
+    }
+    return false;
+  }
+
+  // Two parallax layers of ruined pillars, generated the same way every time.
+  makeScenery() {
+    const rand = seededRandom(this.stage.id.length * 7919 + this.w);
+    const layers = [];
+    for (const [factor, color, gap, maxH] of [[0.2, "far", 60, 110], [0.45, "near", 45, 150]]) {
+      const shapes = [];
+      const span = this.pxW * factor + VIEW_W;
+      for (let x = -20; x < span; x += gap + rand() * gap) {
+        shapes.push({ x, w: 12 + rand() * 22, h: 50 + rand() * maxH });
+      }
+      layers.push({ factor, color: this.stage.colors[color], shapes });
+    }
+    return layers;
+  }
+}
