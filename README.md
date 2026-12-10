@@ -19,6 +19,20 @@ Open `index.html` in a browser.
 | Heal (+1 health after 1.5 s standing still, 25 % charge) | H | Y |
 | Fire bolt (2 damage, straight ahead, 50 % charge) | V | RB |
 
+## Spells and charge
+
+The bar under your health holds charge for spells. It fills in two ways:
+
+- **Sword hits on enemies:** +10 %. Hits on training dummies and hits blocked by a shield give nothing.
+- **Breaking urns:** +15 %. One sword hit breaks an urn. Broken urns stay broken until you rest at a shrine or die. Fire bolts fly past them.
+
+The two spells:
+
+- **Heal (H):** only on the ground and when hurt. You stand still for 1.5 s, then get 1 health back for 25 % charge. Getting hit or jumping cancels it, and nothing is spent.
+- **Fire bolt (V):** flies straight ahead for about 16 tiles, works in the air too, and does 2 damage to the first enemy it hits. A shield blocks it from the front but loses 2 of its 3 points.
+
+The bar flashes red if you do not have enough charge.
+
 
 ## Enemies
 
