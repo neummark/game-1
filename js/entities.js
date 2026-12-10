@@ -64,7 +64,8 @@ class Dummy {
 }
 
 // ---------------------------------------------------------------------------
-// Enemies. Every enemy hurts the player on touch and takes 1 damage per hit.
+// Enemies. Every enemy hurts the player on touch. A sword hit does 1 damage, a fire bolt 2.
+// onHit(source, dir) gets the player or a projectile; dir is "side", "up", "down" or "bolt".
 
 class Enemy {
   constructor(tx, ty, w, h, hp, color) {
@@ -86,13 +87,13 @@ class Enemy {
   get cx() { return this.x + this.w / 2; }
   get cy() { return this.y + this.h / 2; }
 
-  onHit(player, dir) { return this.takeDamage(player, dir); }
+  onHit(source, dir) { return this.takeDamage(source, dir); }
 
-  takeDamage(player, dir) {
-    this.hp--;
+  takeDamage(source, dir) {
+    this.hp -= source.damage || 1;
     this.flash = 8;
-    const away = player.cx < this.cx ? 1 : -1;
-    if (dir === "side") this.vx = away * 2.5;
+    const away = source.cx < this.cx ? 1 : -1;
+    if (dir === "side" || dir === "bolt") this.vx = away * (dir === "bolt" ? 3 : 2.5);
     if (dir === "up") this.vy = -2.5;
     if (dir === "down") this.vy = 1.5;
     this.knock = 12;
@@ -231,10 +232,12 @@ class Shield extends Enemy {
     this.turnTimer = 0;
   }
 
-  onHit(player, dir) {
-    const fromFront = dir === "side" && Math.sign(player.cx - this.cx) === this.facing;
-    if (!fromFront || this.shieldHp <= 0) return this.takeDamage(player, dir);
-    this.shieldHp--;
+  onHit(source, dir) {
+    const fromFront = dir === "bolt" ? source.dir === -this.facing
+      : dir === "side" && Math.sign(source.cx - this.cx) === this.facing;
+    if (!fromFront || this.shieldHp <= 0) return this.takeDamage(source, dir);
+    // A fire bolt is blocked too, but costs the shield 2 points instead of 1.
+    this.shieldHp = Math.max(0, this.shieldHp - (dir === "bolt" ? 2 : 1));
     this.shieldFlash = 8;
     this.vx = -this.facing * 1;
     this.knock = 6;
@@ -288,3 +291,56 @@ class Shield extends Enemy {
 }
 
 const ENEMY_TYPES = { grunt: Grunt, flyer: Flyer, shield: Shield };
+
+// ---------------------------------------------------------------------------
+// Fire bolt: flies straight ahead, hits the first enemy or dummy for 2 damage, stops at walls.
+const BOLT = { speed: 5, range: 260, damage: 2 };
+
+class FireBolt {
+  constructor(frontX, y, dir) {
+    this.w = 12;
+    this.h = 6;
+    this.dir = dir;
+    this.x = dir > 0 ? frontX : frontX - this.w;
+    this.y = y - this.h / 2;
+    this.damage = BOLT.damage;
+    this.travelled = 0;
+    this.dead = false;
+    this.hitSomething = false;
+  }
+
+  get cx() { return this.x + this.w / 2; }
+  get cy() { return this.y + this.h / 2; }
+
+  update(world, targets) {
+    this.x += this.dir * BOLT.speed;
+    this.travelled += BOLT.speed;
+    Particles.list.push({ x: this.cx - this.dir * 6, y: this.cy + (Math.random() - 0.5) * 4,
+      vx: -this.dir * 0.5, vy: (Math.random() - 0.5) * 0.6, life: 10, color: "#ff9f1c" });
+
+    for (const t of targets) {
+      if (!t.dead && overlap(this, t)) {
+        t.onHit(this, "bolt");
+        this.hitSomething = true;
+        return this.explode();
+      }
+    }
+    const frontX = this.dir > 0 ? this.x + this.w : this.x;
+    if (world.tile(Math.floor(frontX / TILE), Math.floor(this.cy / TILE)) === SOLID) return this.explode();
+    if (this.travelled >= BOLT.range) this.explode(3);
+  }
+
+  explode(size = 12) {
+    this.dead = true;
+    Particles.burst(this.cx, this.cy, "#ff9f1c", size, 2);
+    Particles.burst(this.cx, this.cy, "#ffe066", size / 2, 1.5);
+  }
+
+  draw(ctx) {
+    const x = Math.round(this.x), y = Math.round(this.y);
+    ctx.fillStyle = "#e85d04";
+    ctx.fillRect(x, y, this.w, this.h);
+    ctx.fillStyle = "#ffe066";
+    ctx.fillRect(this.dir > 0 ? x + 5 : x + 1, y + 1, 6, this.h - 2);
+  }
+}

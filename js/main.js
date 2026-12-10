@@ -6,7 +6,7 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
 const game = {
-  stage: null, world: null, player: null, dummies: [], enemies: [],
+  stage: null, world: null, player: null, dummies: [], enemies: [], projectiles: [],
   cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0,
 };
 
@@ -19,6 +19,7 @@ function loadStage(stage) {
   game.player = new Player(sx * TILE + 3, (sy + 1) * TILE - 22);
   game.dummies = stage.dummies.map(([x, y]) => new Dummy(x, y));
   game.enemies = (stage.enemies || []).map(([type, x, y]) => new ENEMY_TYPES[type](x, y));
+  game.projectiles = [];
   updateCamera(true);
 }
 
@@ -35,6 +36,13 @@ function update() {
   }
   const hpBefore = p.hp;
   p.update(game.world, [...game.dummies, ...game.enemies]);
+  game.projectiles.push(...p.spawned);
+  p.spawned = [];
+  for (const b of game.projectiles) {
+    b.update(game.world, [...game.dummies, ...game.enemies]);
+    if (b.hitSomething) { game.freeze = 3; game.shake = 6; }
+  }
+  game.projectiles = game.projectiles.filter(b => !b.dead);
   for (const d of game.dummies) d.update();
   for (const e of game.enemies) {
     if (!e.dead) e.update(game.world, p);
@@ -78,6 +86,7 @@ function render() {
   for (const d of game.dummies) d.draw(ctx);
   for (const e of game.enemies) e.draw(ctx);
   game.player.draw(ctx);
+  for (const b of game.projectiles) b.draw(ctx);
   Particles.draw(ctx);
   ctx.restore();
 
@@ -172,6 +181,18 @@ function drawHud() {
     ctx.fillStyle = i < p.hp ? "#e8e1f0" : "#3a3346";
     ctx.fillRect(x, y, 9, 9);
   }
+
+  // Charge bar with marks at 25 % steps (heal costs one step, fire bolt two).
+  const bx = 10, by = 24, bw = 64, bh = 6;
+  ctx.fillStyle = p.denied && Math.floor(p.denied / 4) % 2 ? "#d1495b" : "#0d0b14";
+  ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+  ctx.fillStyle = "#2a2338";
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.fillStyle = p.charge >= SPELLS.boltCost ? "#ffb347" : p.charge >= SPELLS.healCost ? "#e9c46a" : "#9c8a5a";
+  ctx.fillRect(bx, by, Math.round(bw * p.charge / SPELLS.maxCharge), bh);
+  ctx.fillStyle = "#0d0b14";
+  for (let i = 1; i < 4; i++) ctx.fillRect(bx + Math.round(bw * i / 4), by, 1, bh);
+
   ctx.fillStyle = "#8f88a0";
   ctx.font = "8px monospace";
   ctx.textAlign = "right";

@@ -16,6 +16,9 @@ Open `index.html` in a browser.
 | Attack down | S + Space in the air | |
 | Bounce off things | attack down onto them | |
 | Drop through a platform | S | |
+| Heal (+1 health after 1.5 s standing still, 25 % charge) | H | Y |
+| Fire bolt (2 damage, straight ahead, 50 % charge) | V | RB |
+
 
 ## Enemies
 

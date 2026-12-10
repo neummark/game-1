@@ -8,10 +8,12 @@ const KEYMAP = {
   down: ["KeyS"],  // aim attacks down, drop through platforms
   jump: ["KeyW"],  // the same key as up: holding W while attacking also aims up
   attack: ["Space"],
+  heal: ["KeyH"],
+  bolt: ["KeyV"],
 };
 
-// Standard gamepad layout: A = jump, X or B = attack, d-pad = move.
-const PADMAP = { jump: [0], attack: [2, 1], up: [12], down: [13], left: [14], right: [15] };
+// Standard gamepad layout: A = jump, X or B = attack, Y = heal, RB = fire bolt, d-pad = move.
+const PADMAP = { jump: [0], attack: [2, 1], heal: [3], bolt: [5], up: [12], down: [13], left: [14], right: [15] };
 
 const GAME_KEYS = new Set(Object.values(KEYMAP).flat());
 

@@ -20,12 +20,24 @@ const PHYS = {
 const ATTACK = { duration: 14, activeFrom: 1, activeTo: 9, cooldown: 6 };
 const RESPAWN_FRAMES = 36;
 
+// Spells use the charge bar (0-100), which fills by hitting enemies.
+const SPELLS = {
+  maxCharge: 100,
+  chargePerHit: 10,  // 10 hits fill the bar
+  healCost: 25,
+  healFrames: 90,    // 1.5 seconds standing still, then +1 health
+  boltCost: 50,
+  boltCooldown: 20,
+};
+
 class Player {
   constructor(x, y) {
     this.w = 10;
     this.h = 22;
     this.maxHp = 5;
     this.hp = this.maxHp;
+    this.charge = 0;
+    this.spawned = []; // projectiles created this frame, picked up by the game loop
     this.place(x, y);
   }
 
@@ -39,6 +51,7 @@ class Player {
       coyote: 0, buffer: 0, jumpHeld: false, drop: 0,
       attack: null, attackCool: 0, recoil: 0,
       invuln: 0, respawn: 0, struck: false, dead: false,
+      healing: 0, boltCool: 0, denied: 0,
     });
     this.safe = { x, y };
   }
@@ -52,18 +65,61 @@ class Player {
       this.respawn--;
       if (this.respawn === RESPAWN_FRAMES / 2) {
         const { x, y } = this.safe;
-        Object.assign(this, { x, y, vx: 0, vy: 0, attack: null, invuln: 60 });
+        Object.assign(this, { x, y, vx: 0, vy: 0, attack: null, healing: 0, invuln: 60 });
       }
       return;
     }
 
+    this.updateSpells();
     this.move(world);
     this.updateAttack(world, targets);
     this.checkHazards(world);
   }
 
+  gainCharge(amount) {
+    this.charge = Math.min(SPELLS.maxCharge, this.charge + amount);
+  }
+
+  // H: heal (stand still for 1.5 s, then +1 health for 25 % charge). V: fire bolt (50 % charge).
+  updateSpells() {
+    if (this.boltCool > 0) this.boltCool--;
+    if (this.denied > 0) this.denied--;
+
+    if (this.healing) {
+      if (Input.pressed("jump")) { this.healing = 0; return; } // jumping cancels the heal
+      if (++this.healing >= SPELLS.healFrames) {
+        this.healing = 0;
+        this.hp = Math.min(this.maxHp, this.hp + 1);
+        this.charge -= SPELLS.healCost;
+        Particles.burst(this.cx, this.cy, "#a7f3d0", 14, 1.8);
+      } else if (this.healing % 4 === 0) {
+        Particles.list.push({ x: this.x + Math.random() * this.w, y: this.y + this.h, vx: 0, vy: -1.2, life: 16, color: "#a7f3d0" });
+      }
+      return;
+    }
+
+    const busy = this.attack || this.respawn;
+    if (Input.pressed("heal") && !busy && this.grounded && this.hp < this.maxHp) {
+      if (this.charge >= SPELLS.healCost) this.healing = 1;
+      else this.denied = 20;
+    }
+    if (Input.pressed("bolt") && !busy && this.boltCool === 0) {
+      if (this.charge >= SPELLS.boltCost) {
+        this.charge -= SPELLS.boltCost;
+        this.boltCool = SPELLS.boltCooldown;
+        const frontX = this.facing > 0 ? this.x + this.w : this.x;
+        this.spawned.push(new FireBolt(frontX, this.y + 9, this.facing));
+        this.vx = -this.facing * 1.5; // small kick back
+        this.recoil = 6;
+      } else {
+        this.denied = 20;
+      }
+    }
+  }
+
   move(world) {
-    const dir = (Input.down("right") ? 1 : 0) - (Input.down("left") ? 1 : 0);
+    // While healing you stand still.
+    const dir = this.healing ? 0 : (Input.down("right") ? 1 : 0) - (Input.down("left") ? 1 : 0);
     if (dir && !this.attack) this.facing = dir;
 
     if (this.recoil > 0) this.recoil--;
@@ -75,6 +131,7 @@ class Player {
 
     if (Input.pressed("jump")) this.buffer = PHYS.buffer;
     else if (this.buffer > 0) this.buffer--;
+    if (this.healing) this.buffer = 0;
     if (this.coyote > 0) this.coyote--;
     if (this.drop > 0) this.drop--;
 
@@ -114,7 +171,7 @@ class Player {
 
   updateAttack(world, targets) {
     if (this.attackCool > 0) this.attackCool--;
-    if (Input.pressed("attack") && !this.attack && this.attackCool === 0) {
+    if (Input.pressed("attack") && !this.attack && !this.healing && this.attackCool === 0) {
       const dir = Input.down("up") ? "up" : Input.down("down") && !this.grounded ? "down" : "side";
       this.attack = { dir, t: 0, hit: new Set(), reacted: false };
     }
@@ -128,7 +185,9 @@ class Player {
       for (const target of targets) {
         if (!a.hit.has(target) && overlap(box, target)) {
           a.hit.add(target);
-          if (target.onHit(this, a.dir) === "blocked") blocked = true;
+          const result = target.onHit(this, a.dir);
+          if (result === "blocked") blocked = true;
+          if (result === "hit" && target instanceof Enemy) this.gainCharge(SPELLS.chargePerHit);
           struck = true;
         }
       }
@@ -164,6 +223,7 @@ class Player {
     // A successful hit this frame (e.g. a pogo off spikes) saves you from them.
     if (!fell && (this.struck || !world.hitsSpikes(this))) return;
     this.hp--;
+    this.healing = 0;
     if (this.hp <= 0) this.dead = true;
     else this.respawn = RESPAWN_FRAMES;
   }
@@ -178,6 +238,7 @@ class Player {
     this.recoil = 12;
     this.jumpHeld = false;
     this.attack = null;
+    this.healing = 0; // getting hit interrupts a heal
     if (this.hp <= 0) this.dead = true;
   }
 
@@ -200,6 +261,14 @@ class Player {
     ctx.fillStyle = "#ffd166";
     ctx.fillRect(this.facing > 0 ? x + 6 : x + 2, y + 4, 2, 2);
     if (this.attack) this.drawSlash(ctx);
+    if (this.healing) {
+      // Ring that fills up while the heal charges.
+      ctx.strokeStyle = "#a7f3d0";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(this.cx, this.cy, 17, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * this.healing / SPELLS.healFrames);
+      ctx.stroke();
+    }
   }
 
   drawSlash(ctx) {
