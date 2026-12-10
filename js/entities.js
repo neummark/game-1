@@ -63,6 +63,42 @@ class Dummy {
   }
 }
 
+// Save shrine: touching it saves progress and refills health. The current save point burns brighter.
+class SaveShrine {
+  constructor(tx, ty) {
+    this.w = 12;
+    this.h = 22;
+    this.x = tx * TILE + (TILE - this.w) / 2;
+    this.y = (ty + 1) * TILE - this.h;
+    this.touching = false;
+    this.active = false;
+    this.t = 0;
+  }
+
+  draw(ctx) {
+    this.t++;
+    const x = Math.round(this.x), y = Math.round(this.y);
+    ctx.fillStyle = "#6d6178";
+    ctx.fillRect(x - 2, y + this.h - 4, this.w + 4, 4); // base
+    ctx.fillRect(x + 3, y + 8, this.w - 6, this.h - 12); // pillar
+    ctx.fillStyle = "#8b7a99";
+    ctx.fillRect(x, y + 6, this.w, 3);                    // bowl
+    const flicker = Math.sin(this.t * 0.25) > 0 ? 1 : 0;
+    if (this.active) {
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = "#7fdbff";
+      ctx.beginPath();
+      ctx.arc(x + this.w / 2, y + 3, 10 + flicker, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = this.active ? "#7fdbff" : "#4f7d8c";
+    ctx.fillRect(x + 3, y + 1 - flicker, this.w - 6, 5 + flicker);
+    ctx.fillStyle = this.active ? "#e0fbff" : "#8fb3bd";
+    ctx.fillRect(x + 5, y + 3, 2, 3);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Enemies. Every enemy hurts the player on touch. A sword hit does 1 damage, a fire bolt 2.
 // onHit(source, dir) gets the player or a projectile; dir is "side", "up", "down" or "bolt".

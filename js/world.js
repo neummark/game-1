@@ -5,7 +5,7 @@ const TILE = 16;
 const VIEW_W = 480;
 const VIEW_H = 270;
 
-const EMPTY = 0, SOLID = 1, ONE_WAY = 2, SPIKES = 3;
+const EMPTY = 0, SOLID = 1, ONE_WAY = 2, SPIKES = 3, DOOR = 4;
 
 function overlap(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -20,17 +20,22 @@ function seededRandom(seed) {
   return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
+// The tiles of one map. Its left and right edges are walls unless the map has an exit there.
 class World {
-  constructor(stage) {
-    this.stage = stage;
-    this.w = stage.width;
-    this.h = stage.height;
+  constructor(stage, map) {
+    this.map = map;
+    this.colors = stage.colors;
+    this.w = map.width;
+    this.h = map.height;
     this.pxW = this.w * TILE;
     this.pxH = this.h * TILE;
+    this.exits = map.exits || {};
+    this.doorClosed = false;
     this.tiles = new Uint8Array(this.w * this.h);
-    for (const [x, y, w, h] of stage.solid) this.fill(x, y, w, h, SOLID);
-    for (const [x, y, w] of stage.oneWay) this.fill(x, y, w, 1, ONE_WAY);
-    for (const [x, y, w] of stage.spikes) this.fill(x, y, w, 1, SPIKES);
+    for (const [x, y, w, h] of map.solid) this.fill(x, y, w, h, SOLID);
+    for (const [x, y, w] of map.oneWay || []) this.fill(x, y, w, 1, ONE_WAY);
+    for (const [x, y, w] of map.spikes || []) this.fill(x, y, w, 1, SPIKES);
+    if (map.bossDoor) this.fill(map.bossDoor.x, map.bossDoor.y, 1, map.bossDoor.h, DOOR);
     this.scenery = this.makeScenery();
   }
 
@@ -43,9 +48,13 @@ class World {
   }
 
   tile(tx, ty) {
-    if (tx < 0 || tx >= this.w || ty < 0) return SOLID; // side walls and ceiling
-    if (ty >= this.h) return EMPTY;                      // pits
-    return this.tiles[ty * this.w + tx];
+    if (ty < 0) return SOLID;                                      // ceiling
+    if (tx < 0) return this.exits.left ? EMPTY : SOLID;            // side walls, open at exits
+    if (tx >= this.w) return this.exits.right ? EMPTY : SOLID;
+    if (ty >= this.h) return EMPTY;                                // pits
+    const t = this.tiles[ty * this.w + tx];
+    if (t === DOOR) return this.doorClosed ? SOLID : EMPTY;
+    return t;
   }
 
   // Tile ranges a box covers.
@@ -107,9 +116,9 @@ class World {
     const [y0, y1] = this.rows(b);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
-        // Only the pointy lower part of a spike tile hurts.
+        // Only the middle of a spike tile hurts, so brushing its edge when jumping off is forgiven.
         if (this.tile(tx, ty) === SPIKES &&
-            overlap(b, { x: tx * TILE + 2, y: ty * TILE + 6, w: TILE - 4, h: TILE - 6 })) return true;
+            overlap(b, { x: tx * TILE + 4, y: ty * TILE + 8, w: TILE - 8, h: TILE - 8 })) return true;
       }
     }
     return false;
@@ -139,7 +148,7 @@ class World {
 
   // Two parallax layers of ruined pillars, generated the same way every time.
   makeScenery() {
-    const rand = seededRandom(this.stage.id.length * 7919 + this.w);
+    const rand = seededRandom(this.map.id.length * 7919 + this.w * 31 + this.h);
     const layers = [];
     for (const [factor, color, gap, maxH] of [[0.2, "far", 60, 110], [0.45, "near", 45, 150]]) {
       const shapes = [];
@@ -147,7 +156,7 @@ class World {
       for (let x = -20; x < span; x += gap + rand() * gap) {
         shapes.push({ x, w: 12 + rand() * 22, h: 50 + rand() * maxH });
       }
-      layers.push({ factor, color: this.stage.colors[color], shapes });
+      layers.push({ factor, color: this.colors[color], shapes });
     }
     return layers;
   }

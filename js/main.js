@@ -5,32 +5,113 @@ const STEP_MS = 1000 / 60;
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
+// Temporary until the boss exists: the arena door opens again after this many frames.
+const DOOR_REOPEN_FRAMES = 180;
+
 const game = {
-  stage: null, world: null, player: null, dummies: [], enemies: [], projectiles: [],
-  cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0,
+  stage: null, mapIndex: 0, world: null, player: null,
+  dummies: [], enemies: [], projectiles: [], shrine: null,
+  killed: new Set(),  // enemies killed since the last rest ("map:index"); they stay dead until then
+  save: { map: 0 },   // the map whose shrine you return to after dying
+  cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0, fade: 0, message: null, doorTimer: 0,
 };
 
-function loadStage(stage) {
+function startStage(stage) {
   game.stage = stage;
-  game.world = new World(stage);
-  game.deathTimer = 0;
-  Particles.list = [];
-  const [sx, sy] = stage.start;
-  game.player = new Player(sx * TILE + 3, (sy + 1) * TILE - 22);
-  game.dummies = stage.dummies.map(([x, y]) => new Dummy(x, y));
-  game.enemies = (stage.enemies || []).map(([type, x, y]) => new ENEMY_TYPES[type](x, y));
+  game.killed = new Set();
+  game.save = { map: 0 };
+  game.player = new Player(0, 0);
+  enterMap(0, "save");
+}
+
+// Builds a map and puts the player in it: at its save shrine, or at the left or right edge when walking in.
+function enterMap(index, via) {
+  const map = game.stage.maps[index];
+  game.mapIndex = index;
+  game.world = new World(game.stage, map);
+  game.dummies = (map.dummies || []).map(([x, y]) => new Dummy(x, y));
+  game.enemies = [];
+  (map.enemies || []).forEach(([type, x, y], i) => {
+    const key = `${index}:${i}`;
+    if (game.killed.has(key)) return;
+    const e = new ENEMY_TYPES[type](x, y);
+    e.key = key;
+    game.enemies.push(e);
+  });
   game.projectiles = [];
+  Particles.list = [];
+  game.doorTimer = 0;
+  game.shrine = map.save ? new SaveShrine(...map.save) : null;
+  if (game.shrine) game.shrine.active = game.save.map === index;
+
+  const p = game.player;
+  let x, y, facing = 1;
+  if (via === "save") {
+    x = game.shrine.x + (game.shrine.w - p.w) / 2;
+    y = game.shrine.y + game.shrine.h - p.h;
+  } else {
+    y = (game.world.exits[via].y + 1) * TILE - p.h;
+    if (via === "left") x = 4;
+    else { x = game.world.pxW - p.w - 4; facing = -1; }
+  }
+  p.place(x, y);
+  p.facing = facing;
+  if (game.shrine) game.shrine.touching = overlap(p, game.shrine);
+  game.fade = 20;
   updateCamera(true);
+}
+
+function respawnAtSave() {
+  const p = game.player;
+  p.hp = p.maxHp;
+  game.killed.clear();
+  game.deathTimer = 0;
+  enterMap(game.save.map, "save");
+}
+
+function checkShrine() {
+  const s = game.shrine, p = game.player;
+  if (!s) return;
+  const touching = overlap(p, s);
+  if (touching && !s.touching) {
+    game.save = { map: game.mapIndex };
+    s.active = true;
+    p.hp = p.maxHp;
+    game.killed.clear(); // resting brings enemies back (in maps you enter afterwards)
+    game.message = { text: "Progress saved", t: 90 };
+    Particles.burst(s.x + s.w / 2, s.y + 4, "#7fdbff", 14, 1.5);
+  }
+  s.touching = touching;
+}
+
+function checkExits() {
+  const p = game.player, w = game.world;
+  if (p.x + p.w < 0 && w.exits.left) enterMap(w.exits.left.to, "right");
+  else if (p.x > w.pxW && w.exits.right) enterMap(w.exits.right.to, "left");
+}
+
+function checkBossDoor() {
+  const map = game.world.map, w = game.world, p = game.player;
+  if (!map.bossDoor) return;
+  if (!w.doorClosed && !w.doorUsed && p.x > (map.arena.x + 1) * TILE) {
+    w.doorClosed = w.doorUsed = true;
+    game.doorTimer = 0;
+    game.shake = 12;
+    Particles.burst((map.bossDoor.x + 0.5) * TILE, (map.bossDoor.y + map.bossDoor.h) * TILE, "#8b7a99", 16, 2);
+  }
+  if (w.doorClosed && ++game.doorTimer > DOOR_REOPEN_FRAMES) w.doorClosed = false;
 }
 
 function update() {
   Input.update();
+  if (game.fade > 0) game.fade--;
+  if (game.message && --game.message.t <= 0) game.message = null;
   if (game.freeze > 0) { game.freeze--; return; } // short pause on hits makes them feel heavier
   const p = game.player;
   if (p.dead) {
-    // Death screen: after a moment, attack or jump restarts the stage.
+    // Death screen: after a moment, attack or jump takes you back to the last save shrine.
     game.deathTimer++;
-    if (game.deathTimer > 45 && (Input.pressed("attack") || Input.pressed("jump"))) loadStage(game.stage);
+    if (game.deathTimer > 45 && (Input.pressed("attack") || Input.pressed("jump"))) respawnAtSave();
     Particles.update();
     return;
   }
@@ -46,14 +127,21 @@ function update() {
   for (const d of game.dummies) d.update();
   for (const e of game.enemies) {
     if (!e.dead) e.update(game.world, p);
+    e.x = Math.max(0, Math.min(e.x, game.world.pxW - e.w)); // enemies never leave through exits
     if (!e.dead && overlap(p, e)) p.hurt(e.cx);
   }
   if (p.struck) { game.freeze = 3; game.shake = 6; }
   if (game.enemies.some(e => e.dead)) game.shake = 8;
   if (p.hp < hpBefore) { game.freeze = 5; game.shake = 10; }
+  for (const e of game.enemies) if (e.dead && e.key) game.killed.add(e.key);
   game.enemies = game.enemies.filter(e => !e.dead);
   Particles.update();
   if (game.shake > 0) game.shake--;
+  if (!p.dead && !p.respawn) {
+    checkShrine();
+    checkBossDoor();
+    checkExits();
+  }
   updateCamera(false);
 }
 
@@ -65,11 +153,17 @@ function updateCamera(snap) {
   cam.y += (ty - cam.y) * (snap ? 1 : 0.15);
   cam.x = Math.max(0, Math.min(cam.x, w.pxW - VIEW_W));
   cam.y = Math.max(0, Math.min(cam.y, w.pxH - VIEW_H));
+  const arena = w.map.arena;
+  if (w.doorClosed && arena) {
+    // Keep the camera inside the boss arena while the door is shut.
+    const left = arena.x * TILE;
+    cam.x = Math.max(left, Math.min(cam.x, left + arena.w * TILE - VIEW_W));
+  }
 }
 
 function render() {
   const { world, cam } = game;
-  const colors = world.stage.colors;
+  const colors = world.colors;
 
   const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
   sky.addColorStop(0, colors.skyTop);
@@ -83,6 +177,7 @@ function render() {
   ctx.save();
   ctx.translate(-Math.round(cam.x) + shakeX, -Math.round(cam.y) + shakeY);
   drawTiles();
+  if (game.shrine) game.shrine.draw(ctx);
   for (const d of game.dummies) d.draw(ctx);
   for (const e of game.enemies) e.draw(ctx);
   game.player.draw(ctx);
@@ -95,6 +190,10 @@ function render() {
   const r = game.player.respawn;
   if (r > 0) {
     ctx.fillStyle = `rgba(0, 0, 0, ${1 - Math.abs(r - RESPAWN_FRAMES / 2) / (RESPAWN_FRAMES / 2)})`;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+  if (game.fade > 0) {
+    ctx.fillStyle = `rgba(0, 0, 0, ${game.fade / 20})`;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   }
   if (game.player.dead) drawDeathScreen();
@@ -111,7 +210,7 @@ function drawDeathScreen() {
   if (game.deathTimer > 45) {
     ctx.fillStyle = "#8f88a0";
     ctx.font = "8px monospace";
-    ctx.fillText("Press Space to try again", VIEW_W / 2, VIEW_H / 2 + 16);
+    ctx.fillText("Press Space to return to the last shrine", VIEW_W / 2, VIEW_H / 2 + 16);
   }
   ctx.textAlign = "left";
 }
@@ -140,7 +239,7 @@ function drawScenery() {
 
 function drawTiles() {
   const { world: w, cam } = game;
-  const c = w.stage.colors;
+  const c = w.colors;
   const x0 = Math.max(0, Math.floor(cam.x / TILE)), x1 = Math.min(w.w - 1, Math.floor((cam.x + VIEW_W) / TILE));
   const y0 = Math.max(0, Math.floor(cam.y / TILE)), y1 = Math.min(w.h - 1, Math.floor((cam.y + VIEW_H) / TILE));
   for (let ty = y0; ty <= y1; ty++) {
@@ -167,6 +266,16 @@ function drawTiles() {
           ctx.lineTo(px + i * 8 + 8, py + TILE);
           ctx.fill();
         }
+      } else if (t === DOOR && w.doorClosed) {
+        // Iron gate: bars with a cross beam.
+        ctx.fillStyle = c.door;
+        ctx.fillRect(px + 2, py, 3, TILE);
+        ctx.fillRect(px + 7, py, 3, TILE);
+        ctx.fillRect(px + 12, py, 3, TILE);
+        ctx.fillRect(px, py + 6, TILE, 3);
+      } else if (t === DOOR) {
+        ctx.fillStyle = c.door; // open: only the spiked lower edge shows under the wall
+        if (w.tile(tx, ty - 1) === SOLID) for (let i = 0; i < 3; i++) ctx.fillRect(px + 2 + i * 5, py, 3, 4);
       }
     }
   }
@@ -196,7 +305,14 @@ function drawHud() {
   ctx.fillStyle = "#8f88a0";
   ctx.font = "8px monospace";
   ctx.textAlign = "right";
-  ctx.fillText(game.world.stage.name, VIEW_W - 8, 16);
+  ctx.fillText(`${game.stage.name} - ${game.world.map.name}`, VIEW_W - 8, 16);
+  if (game.message) {
+    ctx.globalAlpha = Math.min(1, game.message.t / 20);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#7fdbff";
+    ctx.fillText(game.message.text, VIEW_W / 2, 40);
+    ctx.globalAlpha = 1;
+  }
   ctx.textAlign = "left";
 }
 
@@ -210,5 +326,5 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-loadStage(STAGES[0]);
+startStage(STAGES[0]);
 requestAnimationFrame(frame);
