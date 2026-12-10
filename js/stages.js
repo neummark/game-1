@@ -11,6 +11,7 @@
 //   exits:    { left: { to, y }, right: { to, y } }
 //             to = index of the map it leads to, y = the row you stand in at that edge of THIS map
 //   dummies:  [x, y]                 training dummies
+//   urns:     [x, y]                 breakable urns that give charge
 //   enemies:  [type, x, y]           grunt, flyer or shield (see entities.js)
 //   bossDoor: { x, y, h }            door that slams shut once the player is inside the arena
 //   arena:    { x, w }               the boss arena's columns; the camera stays inside it while the door is shut
@@ -58,6 +59,7 @@ const STAGES = [
           [60, 17, 2],      // spikes under the ledge
         ],
         dummies: [[8, 17]],
+        urns: [[12, 17], [35, 17], [59, 9], [78, 15]],
         enemies: [
           ["grunt", 30, 17],
           ["flyer", 52, 9],
@@ -90,6 +92,7 @@ const STAGES = [
           [18, 23, 2],      // spike pit
           [46, 15, 2],      // spikes on the raised hall
         ],
+        urns: [[9, 21], [24, 21], [40, 15], [62, 15]],
         enemies: [
           ["shield", 14, 21],
           ["grunt", 27, 21],
@@ -110,6 +113,7 @@ const STAGES = [
           [0, 18, 65, 2],   // floor
           [15, 0, 21, 15],  // tunnel ceiling and the wall above the door
         ],
+        urns: [[8, 17], [11, 17]], // a last top-up before the boss
         bossDoor: { x: 35, y: 15, h: 3 },
         arena: { x: 35, w: 30 }, // includes the door column, so the shut door stays in view
         // Platforms in a ring around the middle of the arena (each step at most 3 tiles up).

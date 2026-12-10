@@ -10,8 +10,8 @@ const DOOR_REOPEN_FRAMES = 180;
 
 const game = {
   stage: null, mapIndex: 0, world: null, player: null,
-  dummies: [], enemies: [], projectiles: [], shrine: null,
-  killed: new Set(),  // enemies killed since the last rest ("map:index"); they stay dead until then
+  dummies: [], enemies: [], urns: [], projectiles: [], shrine: null,
+  killed: new Set(),  // enemies killed and urns broken since the last rest; they stay gone until then
   save: { map: 0 },   // the map whose shrine you return to after dying
   cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0, fade: 0, message: null, doorTimer: 0,
 };
@@ -38,6 +38,8 @@ function enterMap(index, via) {
     e.key = key;
     game.enemies.push(e);
   });
+  game.urns = (map.urns || []).map(([x, y], i) => Object.assign(new Urn(x, y), { key: `urn:${index}:${i}` }))
+    .filter(u => !game.killed.has(u.key));
   game.projectiles = [];
   Particles.list = [];
   game.doorTimer = 0;
@@ -116,7 +118,7 @@ function update() {
     return;
   }
   const hpBefore = p.hp;
-  p.update(game.world, [...game.dummies, ...game.enemies]);
+  p.update(game.world, [...game.dummies, ...game.enemies, ...game.urns]);
   game.projectiles.push(...p.spawned);
   p.spawned = [];
   for (const b of game.projectiles) {
@@ -134,6 +136,8 @@ function update() {
   if (game.enemies.some(e => e.dead)) game.shake = 8;
   if (p.hp < hpBefore) { game.freeze = 5; game.shake = 10; }
   for (const e of game.enemies) if (e.dead && e.key) game.killed.add(e.key);
+  for (const u of game.urns) if (u.dead) game.killed.add(u.key);
+  game.urns = game.urns.filter(u => !u.dead);
   game.enemies = game.enemies.filter(e => !e.dead);
   Particles.update();
   if (game.shake > 0) game.shake--;
@@ -178,6 +182,7 @@ function render() {
   ctx.translate(-Math.round(cam.x) + shakeX, -Math.round(cam.y) + shakeY);
   drawTiles();
   if (game.shrine) game.shrine.draw(ctx);
+  for (const u of game.urns) u.draw(ctx);
   for (const d of game.dummies) d.draw(ctx);
   for (const e of game.enemies) e.draw(ctx);
   game.player.draw(ctx);

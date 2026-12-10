@@ -23,7 +23,8 @@ const RESPAWN_FRAMES = 36;
 // Spells use the charge bar (0-100), which fills by hitting enemies.
 const SPELLS = {
   maxCharge: 100,
-  chargePerHit: 10,  // 10 hits fill the bar
+  chargePerHit: 10,  // per sword hit on an enemy; 10 hits fill the bar
+  urnCharge: 15,     // per broken urn
   healCost: 25,
   healFrames: 90,    // 1.5 seconds standing still, then +1 health
   boltCost: 50,
@@ -109,8 +110,10 @@ class Player {
         this.boltCool = SPELLS.boltCooldown;
         const frontX = this.facing > 0 ? this.x + this.w : this.x;
         this.spawned.push(new FireBolt(frontX, this.y + 9, this.facing));
-        this.vx = -this.facing * 1.5; // small kick back
-        this.recoil = 6;
+        if (this.invuln === 0) { // small kick back, but not while immune
+          this.vx = -this.facing * 1.5;
+          this.recoil = 6;
+        }
       } else {
         this.denied = 20;
       }
@@ -187,7 +190,7 @@ class Player {
           a.hit.add(target);
           const result = target.onHit(this, a.dir);
           if (result === "blocked") blocked = true;
-          if (result === "hit" && target instanceof Enemy) this.gainCharge(SPELLS.chargePerHit);
+          if (result === "hit" && target.chargeOnHit) this.gainCharge(target.chargeOnHit);
           struck = true;
         }
       }
@@ -196,7 +199,8 @@ class Player {
         a.reacted = true;
         this.struck = true;
         if (a.dir === "down") { this.vy = -PHYS.pogoSpeed; this.jumpHeld = false; }
-        if (a.dir === "side") {
+        // No push back while immune after getting hurt, so you can't knock yourself away.
+        if (a.dir === "side" && this.invuln === 0) {
           // A blocked hit pushes you back further.
           this.vx = -this.facing * (blocked ? PHYS.blockRecoil : PHYS.recoil);
           this.recoil = blocked ? 10 : 6;

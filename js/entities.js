@@ -63,6 +63,40 @@ class Dummy {
   }
 }
 
+// Urn: breaks with one sword hit and gives charge. Stays broken until you rest at a shrine or die.
+class Urn {
+  constructor(tx, ty) {
+    this.w = 10;
+    this.h = 14;
+    this.x = tx * TILE + (TILE - this.w) / 2;
+    this.y = (ty + 1) * TILE - this.h;
+    this.dead = false;
+  }
+
+  get chargeOnHit() { return SPELLS.urnCharge; }
+
+  onHit() {
+    this.dead = true;
+    const cx = this.x + this.w / 2, cy = this.y + this.h / 2;
+    Particles.burst(cx, cy, "#a0603a", 12, 2);   // clay shards
+    Particles.burst(cx, cy - 4, "#e9c46a", 8, 1.2); // charge sparks
+    return "hit";
+  }
+
+  draw(ctx) {
+    const x = Math.round(this.x), y = Math.round(this.y);
+    ctx.fillStyle = "#a0603a";
+    ctx.fillRect(x + 1, y + 4, this.w - 2, this.h - 5); // body
+    ctx.fillRect(x + 2, y + this.h - 1, this.w - 4, 1); // foot
+    ctx.fillRect(x + 3, y, this.w - 6, 4);              // neck
+    ctx.fillStyle = "#7a4428";
+    ctx.fillRect(x + 2, y, this.w - 4, 1);              // rim
+    ctx.fillRect(x + 1, y + 8, this.w - 2, 1);          // painted band
+    ctx.fillStyle = "#e9c46a";
+    ctx.fillRect(x + 4, y + 6, 2, 1);                   // faint glow inside
+  }
+}
+
 // Save shrine: touching it saves progress and refills health. The current save point burns brighter.
 class SaveShrine {
   constructor(tx, ty) {
@@ -122,6 +156,7 @@ class Enemy {
 
   get cx() { return this.x + this.w / 2; }
   get cy() { return this.y + this.h / 2; }
+  get chargeOnHit() { return SPELLS.chargePerHit; } // charge the player gets for a sword hit
 
   onHit(source, dir) { return this.takeDamage(source, dir); }
 

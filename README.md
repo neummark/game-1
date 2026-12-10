@@ -28,7 +28,7 @@ Open `index.html` in a browser.
 | Flyer | 1 hit | Hovers and swoops at you, never higher than you can reach with a jump |
 | Shield | 2 hits | Blocks hits from the front; the shield breaks after 3 blocks. Turns towards you only after a delay, so jump over it and hit its back. Attacks from above or below go past the shield |
 
-All enemies hurt you on touch.
+All enemies hurt you on touch. After getting hurt you are briefly immune; during that time your own hits do not push you back.
 
 ## Stage 1
 
