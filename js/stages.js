@@ -4,6 +4,7 @@
 //   oneWay:  [x, y, width]          thin platforms you can jump up through
 //   spikes:  [x, y, width]          hurt the player and send them back to the last safe spot
 //   dummies: [x, y]                 training dummies (the tile they stand in)
+//   enemies: [type, x, y]           type is grunt, flyer or shield (see entities.js)
 //   start:   [x, y]                 the tile the player starts in
 // The level edges left, right and top are walls; falling out of the bottom counts as a hazard.
 
@@ -43,9 +44,15 @@ const STAGES = [
     ],
     dummies: [
       [10, 17],
-      [40, 17],
       [70, 8],
-      [85, 17],
+    ],
+    enemies: [
+      ["grunt", 23, 17],
+      ["grunt", 38, 17],
+      ["flyer", 43, 14],
+      ["grunt", 59, 17],
+      ["flyer", 79, 13],
+      ["shield", 90, 17],
     ],
   },
 ];

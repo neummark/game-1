@@ -1,5 +1,29 @@
 "use strict";
-// Things in the world besides the player. Enemies will live here too.
+// Everything in the world besides the player: particles, the training dummy and enemies.
+
+const Particles = {
+  list: [],
+  burst(x, y, color, count, speed = 2) {
+    for (let i = 0; i < count; i++) {
+      this.list.push({
+        x, y, color,
+        vx: (Math.random() - 0.5) * 2 * speed,
+        vy: (Math.random() - 0.7) * 2 * speed,
+        life: 18 + Math.random() * 14,
+      });
+    }
+  },
+  update() {
+    for (const p of this.list) { p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--; }
+    this.list = this.list.filter(p => p.life > 0);
+  },
+  draw(ctx) {
+    for (const p of this.list) {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x), Math.round(p.y), 2, 2);
+    }
+  },
+};
 
 class Dummy {
   constructor(tx, ty) {
@@ -13,7 +37,8 @@ class Dummy {
 
   onHit(player) {
     this.flash = 8;
-    this.wobble = player.x + player.w / 2 < this.x + this.w / 2 ? 0.35 : -0.35;
+    this.wobble = player.cx < this.x + this.w / 2 ? 0.35 : -0.35;
+    return "hit";
   }
 
   update() {
@@ -37,3 +62,229 @@ class Dummy {
     ctx.restore();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Enemies. Every enemy hurts the player on touch and takes 1 damage per hit.
+
+class Enemy {
+  constructor(tx, ty, w, h, hp, color) {
+    this.w = w;
+    this.h = h;
+    this.x = tx * TILE + (TILE - w) / 2;
+    this.y = (ty + 1) * TILE - h;
+    this.vx = 0;
+    this.vy = 0;
+    this.hp = hp;
+    this.color = color;
+    this.facing = -1;
+    this.flash = 0;
+    this.knock = 0;     // frames of being knocked back (no own movement)
+    this.dead = false;
+    this.grounded = false;
+  }
+
+  get cx() { return this.x + this.w / 2; }
+  get cy() { return this.y + this.h / 2; }
+
+  onHit(player, dir) { return this.takeDamage(player, dir); }
+
+  takeDamage(player, dir) {
+    this.hp--;
+    this.flash = 8;
+    const away = player.cx < this.cx ? 1 : -1;
+    if (dir === "side") this.vx = away * 2.5;
+    if (dir === "up") this.vy = -2.5;
+    if (dir === "down") this.vy = 1.5;
+    this.knock = 12;
+    if (this.hp <= 0) {
+      this.dead = true;
+      Particles.burst(this.cx, this.cy, this.color, 16, 2.5);
+    } else {
+      Particles.burst(this.cx, this.cy, "#f1faee", 5);
+    }
+    return "hit";
+  }
+
+  // Can this enemy see the player nearby, at roughly its own height?
+  notices(player, range, maxDy) {
+    return !player.respawn && !player.dead &&
+      Math.abs(player.cx - this.cx) < range && Math.abs(player.y + player.h - (this.y + this.h)) < maxDy;
+  }
+
+  // Gravity and collisions for enemies that walk.
+  walkPhysics(world) {
+    this.vy = Math.min(this.vy + PHYS.gravity, PHYS.maxFall);
+    if (world.moveX(this, this.vx)) this.vx = 0;
+    const falling = this.vy > 0;
+    const hit = world.moveY(this, this.vy, false);
+    if (hit) this.vy = 0;
+    this.grounded = hit && falling;
+    if (this.y > world.pxH + 32) this.dead = true;
+  }
+
+  tick() {
+    if (this.flash > 0) this.flash--;
+    if (this.knock > 0) { this.knock--; this.vx *= 0.85; return true; }
+    return false;
+  }
+}
+
+// Grunt: walks, cannot jump, turns at walls, ledges and spikes. Chases the player when close. 2 hits.
+class Grunt extends Enemy {
+  constructor(tx, ty) { super(tx, ty, 12, 18, 2, "#a5483f"); }
+
+  update(world, player) {
+    if (!this.tick()) {
+      const chasing = this.notices(player, 140, 40);
+      if (chasing && Math.abs(player.cx - this.cx) > 4) this.facing = Math.sign(player.cx - this.cx);
+      if (this.grounded && world.blockedAhead(this, this.facing)) {
+        this.vx = 0;
+        if (!chasing) this.facing *= -1; // patrolling: turn around
+      } else {
+        this.vx = this.facing * (chasing ? 1.1 : 0.5);
+      }
+    }
+    this.walkPhysics(world);
+  }
+
+  draw(ctx) {
+    const x = Math.round(this.x), y = Math.round(this.y);
+    ctx.fillStyle = this.flash ? "#ffffff" : this.color;
+    ctx.fillRect(x, y + 4, this.w, this.h - 4);
+    ctx.fillRect(x + 2, y, this.w - 4, 4);
+    ctx.fillStyle = this.flash ? "#ffffff" : "#5e2420";
+    ctx.fillRect(x + 1, y + this.h - 2, 4, 2);
+    ctx.fillRect(x + this.w - 5, y + this.h - 2, 4, 2);
+    ctx.fillStyle = "#ffe066";
+    ctx.fillRect(this.facing > 0 ? x + 8 : x + 2, y + 5, 2, 2);
+  }
+}
+
+// Flyer: hovers and swoops at the player. Never flies higher than the player can reach with a jump. 1 hit.
+const FLYER_CEILING = 70; // px above the floor below it (player reach: jump ~54 px + attack)
+
+class Flyer extends Enemy {
+  constructor(tx, ty) {
+    super(tx, ty, 12, 10, 1, "#7b6cd9");
+    this.homeX = this.x;
+    this.homeY = this.y;
+    this.t = Math.floor(Math.random() * 100);
+    this.floor = null;
+  }
+
+  update(world, player) {
+    this.t++;
+    // Use the lowest floor nearby, so it starts sinking before it flies past the edge of a platform.
+    const floors = [-32, 0, 32].map(o => world.floorBelow(this.cx + o, this.y + this.h)).filter(f => f !== null);
+    if (floors.length) this.floor = Math.max(...floors);
+    else if (this.floor === null) this.floor = this.y + this.h + 48;
+
+    if (!this.tick()) {
+      const dx = player.cx - this.cx, dy = player.cy - this.cy;
+      const chasing = !player.respawn && !player.dead && Math.hypot(dx, dy) < 150;
+      let tx, ty, speed;
+      if (chasing) { tx = player.cx; ty = player.cy; speed = 1.3; }
+      else {
+        tx = this.homeX + this.w / 2 + Math.sin(this.t * 0.02) * 24;
+        ty = this.homeY + this.h / 2 + Math.sin(this.t * 0.07) * 4;
+        speed = 0.6;
+      }
+      const dist = Math.hypot(tx - this.cx, ty - this.cy) || 1;
+      this.vx = approach(this.vx, (tx - this.cx) / dist * speed, 0.06);
+      this.vy = approach(this.vy, (ty - this.cy) / dist * speed, 0.06);
+    } else {
+      this.vy *= 0.85;
+    }
+
+    if (world.moveX(this, this.vx)) this.vx = 0;
+    if (world.moveY(this, this.vy, true)) this.vy = 0;
+
+    // Keep within reach: not higher than FLYER_CEILING above the floor, not inside it.
+    const top = this.floor - FLYER_CEILING, bottom = this.floor - this.h - 6;
+    if (this.y < top) { this.y = Math.max(approach(this.y, top, 3), top - 8); this.vy = Math.max(this.vy, 0); }
+    if (this.y > bottom) { this.y = approach(this.y, bottom, 2); this.vy = Math.min(this.vy, 0); }
+    if (Math.abs(this.vx) > 0.1) this.facing = Math.sign(this.vx);
+  }
+
+  draw(ctx) {
+    const x = Math.round(this.x), y = Math.round(this.y);
+    const wing = Math.sin(this.t * 0.5) > 0 ? -4 : 2;
+    ctx.fillStyle = this.flash ? "#ffffff" : "#4b3f99";
+    ctx.fillRect(x - 5, y + 2 + wing, 6, 3);
+    ctx.fillRect(x + this.w - 1, y + 2 + wing, 6, 3);
+    ctx.fillStyle = this.flash ? "#ffffff" : this.color;
+    ctx.fillRect(x, y, this.w, this.h);
+    ctx.fillStyle = "#ffe066";
+    ctx.fillRect(this.facing > 0 ? x + 7 : x + 3, y + 3, 2, 2);
+  }
+}
+
+// Shield: blocks side hits from the front (the way it walks). The shield breaks after 3 blocked hits.
+// It turns towards the player only after a short delay, which leaves its back open. 2 hits.
+const SHIELD_TURN_DELAY = 40; // frames
+
+class Shield extends Enemy {
+  constructor(tx, ty) {
+    super(tx, ty, 14, 20, 2, "#6f7f8f");
+    this.shieldHp = 3;
+    this.shieldFlash = 0;
+    this.turnTimer = 0;
+  }
+
+  onHit(player, dir) {
+    const fromFront = dir === "side" && Math.sign(player.cx - this.cx) === this.facing;
+    if (!fromFront || this.shieldHp <= 0) return this.takeDamage(player, dir);
+    this.shieldHp--;
+    this.shieldFlash = 8;
+    this.vx = -this.facing * 1;
+    this.knock = 6;
+    const sx = this.facing > 0 ? this.x + this.w + 2 : this.x - 2;
+    if (this.shieldHp === 0) Particles.burst(sx, this.cy, "#b8c4d0", 14, 2.5); // shield breaks
+    else Particles.burst(sx, this.cy, "#ffe9a8", 6, 1.5);                      // sparks
+    return "blocked";
+  }
+
+  update(world, player) {
+    if (this.shieldFlash > 0) this.shieldFlash--;
+    if (!this.tick()) {
+      const chasing = this.notices(player, 160, 40);
+      const want = Math.sign(player.cx - this.cx) || this.facing;
+      if (chasing && want !== this.facing) {
+        // Player is behind it: stop and turn around only after a delay.
+        this.vx = approach(this.vx, 0, 0.1);
+        if (++this.turnTimer >= SHIELD_TURN_DELAY) { this.facing = want; this.turnTimer = 0; }
+      } else {
+        this.turnTimer = 0;
+        if (this.grounded && world.blockedAhead(this, this.facing)) {
+          this.vx = 0;
+          if (!chasing) this.facing *= -1;
+        } else {
+          this.vx = this.facing * (chasing ? 0.7 : 0.4);
+        }
+      }
+    }
+    this.walkPhysics(world);
+  }
+
+  draw(ctx) {
+    const x = Math.round(this.x), y = Math.round(this.y);
+    ctx.fillStyle = this.flash ? "#ffffff" : this.color;
+    ctx.fillRect(x, y + 5, this.w, this.h - 5);
+    ctx.fillStyle = this.flash ? "#ffffff" : "#4a5662";
+    ctx.fillRect(x + 2, y, this.w - 4, 6);
+    // The eye looks at the player while it is still turning, as a warning.
+    const look = this.turnTimer > 0 ? -this.facing : this.facing;
+    ctx.fillStyle = "#ff8c42";
+    ctx.fillRect(look > 0 ? x + 9 : x + 3, y + 2, 2, 2);
+    if (this.shieldHp > 0) {
+      const sx = this.facing > 0 ? x + this.w - 1 : x - 4;
+      ctx.fillStyle = this.shieldFlash ? "#ffffff" : "#b8c4d0";
+      ctx.fillRect(sx, y + 3, 5, this.h - 5);
+      ctx.fillStyle = "#4a5662"; // cracks show how much the shield can still take
+      if (this.shieldHp <= 2) ctx.fillRect(sx + 1, y + 7, 3, 1);
+      if (this.shieldHp <= 1) ctx.fillRect(sx + 2, y + 12, 2, 1);
+    }
+  }
+}
+
+const ENEMY_TYPES = { grunt: Grunt, flyer: Flyer, shield: Shield };

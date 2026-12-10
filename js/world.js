@@ -115,6 +115,28 @@ class World {
     return false;
   }
 
+  // For walking enemies: is there a wall, spikes or a ledge right in front?
+  blockedAhead(b, dir) {
+    const fx = Math.floor((dir > 0 ? b.x + b.w + 1 : b.x - 1) / TILE);
+    const [y0, y1] = this.rows(b);
+    for (let ty = y0; ty <= y1; ty++) {
+      const t = this.tile(fx, ty);
+      if (t === SOLID || t === SPIKES) return true;
+    }
+    const below = this.tile(fx, Math.floor((b.y + b.h + 1) / TILE));
+    return below !== SOLID && below !== ONE_WAY;
+  }
+
+  // Top edge (in px) of the first floor below a point, or null over a bottomless pit.
+  floorBelow(px, fromY) {
+    const tx = Math.floor(px / TILE);
+    for (let ty = Math.max(0, Math.floor(fromY / TILE)); ty < this.h; ty++) {
+      const t = this.tile(tx, ty);
+      if (t === SOLID || t === ONE_WAY) return ty * TILE;
+    }
+    return null;
+  }
+
   // Two parallax layers of ruined pillars, generated the same way every time.
   makeScenery() {
     const rand = seededRandom(this.stage.id.length * 7919 + this.w);

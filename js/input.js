@@ -2,12 +2,12 @@
 // Keyboard and gamepad input. Input.update() is called once per game step.
 
 const KEYMAP = {
-  left: ["ArrowLeft", "KeyA"],
-  right: ["ArrowRight", "KeyD"],
-  up: ["ArrowUp", "KeyW"],
-  down: ["ArrowDown", "KeyS"],
-  jump: ["Space", "KeyZ", "KeyK"],
-  attack: ["KeyX", "KeyJ"],
+  left: ["KeyA"],
+  right: ["KeyD"],
+  up: ["KeyW"],    // aim attacks up
+  down: ["KeyS"],  // aim attacks down, drop through platforms
+  jump: ["KeyK"],
+  attack: ["Space"],
 };
 
 // Standard gamepad layout: A = jump, X or B = attack, d-pad = move.

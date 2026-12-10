@@ -14,6 +14,7 @@ const PHYS = {
   buffer: 7,       // frames a jump press is remembered before landing
   pogoSpeed: 6.4,  // bounce from a down attack
   recoil: 2,       // push back from hitting something sideways
+  blockRecoil: 3.5, // push back from hitting a shield
 };
 
 const ATTACK = { duration: 14, activeFrom: 1, activeTo: 9, cooldown: 6 };
@@ -25,9 +26,11 @@ class Player {
     this.h = 22;
     this.maxHp = 5;
     this.hp = this.maxHp;
-    this.start = { x, y };
     this.place(x, y);
   }
+
+  get cx() { return this.x + this.w / 2; }
+  get cy() { return this.y + this.h / 2; }
 
   place(x, y) {
     Object.assign(this, {
@@ -35,13 +38,14 @@ class Player {
       grounded: false, onOneWay: false,
       coyote: 0, buffer: 0, jumpHeld: false, drop: 0,
       attack: null, attackCool: 0, recoil: 0,
-      invuln: 0, respawn: 0, struck: false,
+      invuln: 0, respawn: 0, struck: false, dead: false,
     });
     this.safe = { x, y };
   }
 
   update(world, targets) {
     this.struck = false;
+    if (this.dead) return;
     if (this.invuln > 0) this.invuln--;
 
     if (this.respawn > 0) {
@@ -117,11 +121,11 @@ class Player {
     a.t++;
     if (a.t >= ATTACK.activeFrom && a.t <= ATTACK.activeTo) {
       const box = this.attackBox();
-      let struck = false;
+      let struck = false, blocked = false;
       for (const target of targets) {
         if (!a.hit.has(target) && overlap(box, target)) {
           a.hit.add(target);
-          target.onHit(this);
+          if (target.onHit(this, a.dir) === "blocked") blocked = true;
           struck = true;
         }
       }
@@ -130,7 +134,11 @@ class Player {
         a.reacted = true;
         this.struck = true;
         if (a.dir === "down") { this.vy = -PHYS.pogoSpeed; this.jumpHeld = false; }
-        if (a.dir === "side") { this.vx = -this.facing * PHYS.recoil; this.recoil = 6; }
+        if (a.dir === "side") {
+          // A blocked hit pushes you back further.
+          this.vx = -this.facing * (blocked ? PHYS.blockRecoil : PHYS.recoil);
+          this.recoil = blocked ? 10 : 6;
+        }
       }
     }
     if (a.t >= ATTACK.duration) {
@@ -151,14 +159,23 @@ class Player {
   checkHazards(world) {
     const fell = this.y > world.pxH + 32;
     // A successful hit this frame (e.g. a pogo off spikes) saves you from them.
-    if (!fell && (this.invuln > 0 || this.struck || !world.hitsSpikes(this))) return;
+    if (!fell && (this.struck || !world.hitsSpikes(this))) return;
     this.hp--;
-    this.respawn = RESPAWN_FRAMES;
-    if (this.hp <= 0) {
-      // Out of health: back to the start of the stage, fully healed.
-      this.hp = this.maxHp;
-      this.safe = { ...this.start };
-    }
+    if (this.hp <= 0) this.dead = true;
+    else this.respawn = RESPAWN_FRAMES;
+  }
+
+  // Touched by an enemy: lose health and get knocked away from it.
+  hurt(fromX) {
+    if (this.invuln > 0 || this.respawn > 0 || this.dead) return;
+    this.hp--;
+    this.invuln = 60;
+    this.vx = (this.x + this.w / 2 < fromX ? -1 : 1) * 3;
+    this.vy = -3.5;
+    this.recoil = 12;
+    this.jumpHeld = false;
+    this.attack = null;
+    if (this.hp <= 0) this.dead = true;
   }
 
   draw(ctx) {

@@ -5,22 +5,46 @@ const STEP_MS = 1000 / 60;
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
-const game = { world: null, player: null, dummies: [], cam: { x: 0, y: 0 }, shake: 0, freeze: 0 };
+const game = {
+  stage: null, world: null, player: null, dummies: [], enemies: [],
+  cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0,
+};
 
 function loadStage(stage) {
+  game.stage = stage;
   game.world = new World(stage);
+  game.deathTimer = 0;
+  Particles.list = [];
   const [sx, sy] = stage.start;
   game.player = new Player(sx * TILE + 3, (sy + 1) * TILE - 22);
   game.dummies = stage.dummies.map(([x, y]) => new Dummy(x, y));
+  game.enemies = (stage.enemies || []).map(([type, x, y]) => new ENEMY_TYPES[type](x, y));
   updateCamera(true);
 }
 
 function update() {
   Input.update();
   if (game.freeze > 0) { game.freeze--; return; } // short pause on hits makes them feel heavier
-  game.player.update(game.world, game.dummies);
+  const p = game.player;
+  if (p.dead) {
+    // Death screen: after a moment, attack or jump restarts the stage.
+    game.deathTimer++;
+    if (game.deathTimer > 45 && (Input.pressed("attack") || Input.pressed("jump"))) loadStage(game.stage);
+    Particles.update();
+    return;
+  }
+  const hpBefore = p.hp;
+  p.update(game.world, [...game.dummies, ...game.enemies]);
   for (const d of game.dummies) d.update();
-  if (game.player.struck) { game.freeze = 3; game.shake = 6; }
+  for (const e of game.enemies) {
+    if (!e.dead) e.update(game.world, p);
+    if (!e.dead && overlap(p, e)) p.hurt(e.cx);
+  }
+  if (p.struck) { game.freeze = 3; game.shake = 6; }
+  if (game.enemies.some(e => e.dead)) game.shake = 8;
+  if (p.hp < hpBefore) { game.freeze = 5; game.shake = 10; }
+  game.enemies = game.enemies.filter(e => !e.dead);
+  Particles.update();
   if (game.shake > 0) game.shake--;
   updateCamera(false);
 }
@@ -52,7 +76,9 @@ function render() {
   ctx.translate(-Math.round(cam.x) + shakeX, -Math.round(cam.y) + shakeY);
   drawTiles();
   for (const d of game.dummies) d.draw(ctx);
+  for (const e of game.enemies) e.draw(ctx);
   game.player.draw(ctx);
+  Particles.draw(ctx);
   ctx.restore();
 
   drawHud();
@@ -62,6 +88,23 @@ function render() {
     ctx.fillStyle = `rgba(0, 0, 0, ${1 - Math.abs(r - RESPAWN_FRAMES / 2) / (RESPAWN_FRAMES / 2)})`;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   }
+  if (game.player.dead) drawDeathScreen();
+}
+
+function drawDeathScreen() {
+  ctx.fillStyle = `rgba(8, 6, 12, ${Math.min(0.85, game.deathTimer / 40)})`;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  if (game.deathTimer < 30) return;
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#d1495b";
+  ctx.font = "bold 20px monospace";
+  ctx.fillText("DEFEATED", VIEW_W / 2, VIEW_H / 2 - 4);
+  if (game.deathTimer > 45) {
+    ctx.fillStyle = "#8f88a0";
+    ctx.font = "8px monospace";
+    ctx.fillText("Press Space to try again", VIEW_W / 2, VIEW_H / 2 + 16);
+  }
+  ctx.textAlign = "left";
 }
 
 function drawScenery() {
