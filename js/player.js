@@ -78,9 +78,12 @@ class Player {
     if (this.coyote > 0) this.coyote--;
     if (this.drop > 0) this.drop--;
 
+    // Pressing down while standing on a thin platform drops through it.
+    if (Input.pressed("down") && this.grounded && this.onOneWay) this.drop = 12;
+
     if (this.buffer > 0 && this.coyote > 0) {
-      if (Input.down("down") && this.onOneWay) this.drop = 12;
-      else { this.vy = -PHYS.jumpSpeed; this.jumpHeld = true; }
+      this.vy = -PHYS.jumpSpeed;
+      this.jumpHeld = true;
       this.buffer = 0;
       this.coyote = 0;
     }
@@ -150,9 +153,9 @@ class Player {
   attackBox() {
     const cx = this.x + this.w / 2;
     switch (this.attack.dir) {
-      case "up": return { x: cx - 13, y: this.y - 24, w: 26, h: 26 };
-      case "down": return { x: cx - 13, y: this.y + this.h - 2, w: 26, h: 26 };
-      default: return { x: this.facing > 0 ? this.x + this.w : this.x - 28, y: this.y + 2, w: 28, h: 18 };
+      case "up": return { x: cx - 19, y: this.y - 34, w: 38, h: 36 };
+      case "down": return { x: cx - 19, y: this.y + this.h - 2, w: 38, h: 34 };
+      default: return { x: this.facing > 0 ? this.x + this.w : this.x - 40, y: this.y - 4, w: 40, h: 30 };
     }
   }
 
@@ -202,15 +205,27 @@ class Player {
   drawSlash(ctx) {
     const a = this.attack;
     if (a.t > ATTACK.activeTo + 2) return;
-    const cx = this.x + this.w / 2;
     const dir = a.dir;
     const angle = dir === "up" ? -Math.PI / 2 : dir === "down" ? Math.PI / 2 : this.facing > 0 ? 0 : Math.PI;
-    const cy = dir === "up" ? this.y + 6 : dir === "down" ? this.y + this.h - 6 : this.y + this.h / 2;
-    ctx.globalAlpha = 1 - (a.t / (ATTACK.activeTo + 2)) * 0.7;
-    ctx.strokeStyle = "#f1faee";
-    ctx.lineWidth = 3;
+    // Two arcs, sized to match the hit area from attackBox().
+    const cx = this.cx + (dir === "side" ? this.facing * 4 : 0);
+    const cy = dir === "up" ? this.y - 2 : dir === "down" ? this.y + this.h + 2 : this.cy;
+    const r = dir === "side" ? 42 : 30;
+    const span = dir === "side" ? 0.7 : 1.0;
+    const fade = 1 - (a.t / (ATTACK.activeTo + 2)) * 0.7;
+    // Faint filled sweep showing the whole hit area, with a bright outer edge.
+    ctx.globalAlpha = fade * 0.3;
+    ctx.fillStyle = "#f1faee";
     ctx.beginPath();
-    ctx.arc(cx, cy, 22, angle - 1.1, angle + 1.1);
+    ctx.arc(cx, cy, r, angle - span, angle + span);
+    ctx.arc(cx, cy, 10, angle + span, angle - span, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = "#f1faee";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, angle - span, angle + span);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }

@@ -10,11 +10,12 @@ Open `index.html` in a browser.
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Move | A D | D-pad / left stick |
-| Jump (hold for higher) | K | A |
+| Jump (hold for higher) | W | A |
 | Attack | Space | X or B |
-| Attack up / down | hold W / S while attacking | |
-| Bounce off things | attack down (S) in the air | |
-| Drop through a platform | S + K | |
+| Attack up | W + Space (also jumps) | |
+| Attack down | S + Space in the air | |
+| Bounce off things | attack down onto them | |
+| Drop through a platform | S | |
 
 ## Enemies
 

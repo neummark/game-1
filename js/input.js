@@ -6,7 +6,7 @@ const KEYMAP = {
   right: ["KeyD"],
   up: ["KeyW"],    // aim attacks up
   down: ["KeyS"],  // aim attacks down, drop through platforms
-  jump: ["KeyK"],
+  jump: ["KeyW"],  // the same key as up: holding W while attacking also aims up
   attack: ["Space"],
 };
 
