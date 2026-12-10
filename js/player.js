@@ -232,16 +232,18 @@ class Player {
     else this.respawn = RESPAWN_FRAMES;
   }
 
-  // Touched by an enemy: lose health and get knocked away from it.
-  hurt(fromX) {
+  // Touched by an enemy: lose health and (unless knockback is false, e.g. lasers) get knocked away from it.
+  hurt(fromX, knockback = true) {
     if (this.invuln > 0 || this.respawn > 0 || this.dead) return;
     this.hp--;
     this.invuln = 60;
-    this.vx = (this.x + this.w / 2 < fromX ? -1 : 1) * 3;
-    this.vy = -3.5;
-    this.recoil = 12;
-    this.jumpHeld = false;
-    this.attack = null;
+    if (knockback) {
+      this.vx = (this.x + this.w / 2 < fromX ? -1 : 1) * 3;
+      this.vy = -3.5;
+      this.recoil = 12;
+      this.jumpHeld = false;
+      this.attack = null;
+    }
     this.healing = 0; // getting hit interrupts a heal
     if (this.hp <= 0) this.dead = true;
   }

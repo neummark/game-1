@@ -5,20 +5,19 @@ const STEP_MS = 1000 / 60;
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
-// Temporary until the boss exists: the arena door opens again after this many frames.
-const DOOR_REOPEN_FRAMES = 180;
-
 const game = {
   stage: null, mapIndex: 0, world: null, player: null,
-  dummies: [], enemies: [], urns: [], projectiles: [], shrine: null,
-  killed: new Set(),  // enemies killed and urns broken since the last rest; they stay gone until then
-  save: { map: 0 },   // the map whose shrine you return to after dying
-  cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0, fade: 0, message: null, doorTimer: 0,
+  dummies: [], enemies: [], urns: [], projectiles: [], shrine: null, boss: null,
+  killed: new Set(),         // enemies killed and urns broken since the last rest; they stay gone until then
+  bossesDefeated: new Set(), // maps whose boss is beaten for good
+  save: { map: 0 },          // the map whose shrine you return to after dying
+  cam: { x: 0, y: 0 }, shake: 0, freeze: 0, deathTimer: 0, fade: 0, message: null,
 };
 
 function startStage(stage) {
   game.stage = stage;
   game.killed = new Set();
+  game.bossesDefeated = new Set();
   game.save = { map: 0 };
   game.player = new Player(0, 0);
   enterMap(0, "save");
@@ -42,7 +41,8 @@ function enterMap(index, via) {
     .filter(u => !game.killed.has(u.key));
   game.projectiles = [];
   Particles.list = [];
-  game.doorTimer = 0;
+  game.boss = null;
+  game.freeze = game.shake = 0;
   game.shrine = map.save ? new SaveShrine(...map.save) : null;
   if (game.shrine) game.shrine.active = game.save.map === index;
 
@@ -92,16 +92,48 @@ function checkExits() {
   else if (p.x > w.pxW && w.exits.right) enterMap(w.exits.right.to, "left");
 }
 
+// Entering the arena shuts the door behind you and wakes the boss. The door opens again when it is beaten.
 function checkBossDoor() {
   const map = game.world.map, w = game.world, p = game.player;
-  if (!map.bossDoor) return;
-  if (!w.doorClosed && !w.doorUsed && p.x > (map.arena.x + 1) * TILE) {
-    w.doorClosed = w.doorUsed = true;
-    game.doorTimer = 0;
+  if (!map.bossDoor || game.bossesDefeated.has(game.mapIndex)) return;
+  if (!w.doorClosed && !game.boss && p.x > (map.arena.x + 1) * TILE) {
+    w.doorClosed = true;
     game.shake = 12;
     Particles.burst((map.bossDoor.x + 0.5) * TILE, (map.bossDoor.y + map.bossDoor.h) * TILE, "#8b7a99", 16, 2);
+    game.boss = new Boss(map);
   }
-  if (w.doorClosed && ++game.doorTimer > DOOR_REOPEN_FRAMES) w.doorClosed = false;
+}
+
+function updateBoss() {
+  const boss = game.boss, p = game.player;
+  if (!boss || boss.dead) return;
+  boss.update(game);
+  if (boss.urnsRequested) {
+    // Every spin attack brings fresh urns, except where one is still standing.
+    boss.urnsRequested = false;
+    for (const [x, y] of boss.urnSpots) {
+      const urn = new Urn(x, y);
+      if (!game.urns.some(u => u.x === urn.x && u.y === urn.y)) {
+        game.urns.push(urn);
+        Particles.burst(urn.x + urn.w / 2, urn.y + urn.h / 2, "#e9c46a", 8, 1);
+      }
+    }
+  }
+  if (boss.state !== "dying" && !boss.dead && overlap(p, boss)) p.hurt(boss.cx);
+  if (boss.dead) {
+    game.bossesDefeated.add(game.mapIndex);
+    game.world.doorClosed = false;
+    game.shake = 20;
+    game.message = { text: `${boss.name} defeated`, t: 180 };
+  }
+}
+
+// Things the player's sword and fire bolts can hit.
+function targets(withUrns) {
+  const list = [...game.dummies, ...game.enemies];
+  if (withUrns) list.push(...game.urns);
+  if (game.boss && !game.boss.dead) list.push(game.boss);
+  return list;
 }
 
 function update() {
@@ -118,11 +150,11 @@ function update() {
     return;
   }
   const hpBefore = p.hp;
-  p.update(game.world, [...game.dummies, ...game.enemies, ...game.urns]);
+  p.update(game.world, targets(true));
   game.projectiles.push(...p.spawned);
   p.spawned = [];
   for (const b of game.projectiles) {
-    b.update(game.world, [...game.dummies, ...game.enemies]);
+    b.update(game.world, targets(false));
     if (b.hitSomething) { game.freeze = 3; game.shake = 6; }
   }
   game.projectiles = game.projectiles.filter(b => !b.dead);
@@ -132,11 +164,12 @@ function update() {
     e.x = Math.max(0, Math.min(e.x, game.world.pxW - e.w)); // enemies never leave through exits
     if (!e.dead && overlap(p, e)) p.hurt(e.cx);
   }
+  updateBoss();
   if (p.struck) { game.freeze = 3; game.shake = 6; }
   if (game.enemies.some(e => e.dead)) game.shake = 8;
   if (p.hp < hpBefore) { game.freeze = 5; game.shake = 10; }
   for (const e of game.enemies) if (e.dead && e.key) game.killed.add(e.key);
-  for (const u of game.urns) if (u.dead) game.killed.add(u.key);
+  for (const u of game.urns) if (u.dead && u.key) game.killed.add(u.key);
   game.urns = game.urns.filter(u => !u.dead);
   game.enemies = game.enemies.filter(e => !e.dead);
   Particles.update();
@@ -186,6 +219,7 @@ function render() {
   for (const d of game.dummies) d.draw(ctx);
   for (const e of game.enemies) e.draw(ctx);
   game.player.draw(ctx);
+  if (game.boss && !game.boss.dead) game.boss.draw(ctx, world);
   for (const b of game.projectiles) b.draw(ctx);
   Particles.draw(ctx);
   ctx.restore();
@@ -311,6 +345,23 @@ function drawHud() {
   ctx.font = "8px monospace";
   ctx.textAlign = "right";
   ctx.fillText(`${game.stage.name} - ${game.world.map.name}`, VIEW_W - 8, 16);
+  const boss = game.boss;
+  if (boss && !boss.dead) {
+    // Boss health bar along the bottom, with marks at 50 % and 25 %.
+    const bw = 220, bx = (VIEW_W - bw) / 2, by = VIEW_H - 16;
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#e8e1f0";
+    ctx.fillText(boss.name, VIEW_W / 2, by - 4);
+    ctx.fillStyle = "#0d0b14";
+    ctx.fillRect(bx - 1, by - 1, bw + 2, 7);
+    ctx.fillStyle = "#3a3346";
+    ctx.fillRect(bx, by, bw, 5);
+    ctx.fillStyle = boss.flash ? "#ffffff" : "#ff5d73";
+    ctx.fillRect(bx, by, Math.round(bw * boss.hp / boss.maxHp), 5);
+    ctx.fillStyle = "#0d0b14";
+    ctx.fillRect(bx + bw / 2, by, 1, 5);
+    ctx.fillRect(bx + bw / 4, by, 1, 5);
+  }
   if (game.message) {
     ctx.globalAlpha = Math.min(1, game.message.t / 20);
     ctx.textAlign = "center";

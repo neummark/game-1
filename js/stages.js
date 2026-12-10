@@ -15,6 +15,8 @@
 //   enemies:  [type, x, y]           grunt, flyer or shield (see entities.js)
 //   bossDoor: { x, y, h }            door that slams shut once the player is inside the arena
 //   arena:    { x, w }               the boss arena's columns; the camera stays inside it while the door is shut
+//   boss:     [x, y]                 where the boss hovers (tile coordinates, may be fractional); also bossName
+//   bossUrns: [x, y]                 urns that appear every time the boss starts a spin attack
 // The top edge is a ceiling; falling out of the bottom counts as a hazard.
 
 const STAGES = [
@@ -115,6 +117,9 @@ const STAGES = [
         ],
         urns: [[8, 17], [11, 17]], // a last top-up before the boss
         bossDoor: { x: 35, y: 15, h: 3 },
+        boss: [51.5, 11],                          // the middle of the platform ring (see boss.js)
+        bossName: "Sanctum Warden",
+        bossUrns: [[38, 17], [63, 17], [51, 6]],  // urns that appear with every spin attack
         arena: { x: 35, w: 30 }, // includes the door column, so the shut door stays in view
         // Platforms in a ring around the middle of the arena (each step at most 3 tiles up).
         oneWay: [
